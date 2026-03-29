@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin - Full Control</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; background: #f3f4f6; margin: 0; padding: 20px; }
+    .container { max-width: 1400px; margin: 0 auto; }
+    .card { background: white; border-radius: 24px; padding: 24px; margin-bottom: 32px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+    h2 { margin-top: 0; display: flex; align-items: center; gap: 8px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 12px; border-bottom: 1px solid #e5e7eb; }
+    th { background: #f9fafb; }
+    input, select, button { padding: 8px 12px; border-radius: 40px; border: 1px solid #d1d5db; }
+    button { background: #2563eb; color: white; border: none; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    .delete-btn { background: #ef4444; }
+    .delete-btn:hover { background: #dc2626; }
+    .add-car-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 24px; }
+    .message { padding: 12px; border-radius: 40px; margin-bottom: 20px; }
+    .success { background: #dcfce7; color: #166534; }
+    .error { background: #fee2e2; color: #991b1b; }
+    .status-badge { padding: 4px 12px; border-radius: 40px; font-size: 0.75rem; font-weight: 600; display: inline-block; }
+    .status-Pending { background: #fef3c7; color: #92400e; }
+    .status-Picked { background: #dbeafe; color: #1e40af; }
+    .status-Returned { background: #dcfce7; color: #166534; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <!-- Cars Management -->
+  <div class="card">
+    <h2>🚗 Manage Cars (Add, Edit, Delete)</h2>
+    <div id="carMessage" class="message" style="display:none;"></div>
+    <div class="add-car-form">
+      <input type="text" id="carName" placeholder="Car name">
+      <input type="number" id="carPrice" placeholder="Price per day">
+      <select id="carAvailable"><option value="Yes">Available</option><option value="No">Unavailable</option></select>
+      <button id="addCarBtn">➕ Add Car</button>
+    </div>
+    <table id="carsTable">
+      <thead><tr><th>ID</th><th>Name</th><th>Price ($)</th><th>Available</th><th>Actions</th></tr></thead>
+      <tbody><tr><td colspan="5">Loading cars......</td></tr></tbody>
+     </table>
+  </div>
+
+  <!-- Bookings Management -->
+  <div class="card">
+    <h2>📋 Bookings History (Pickup / Return)</h2>
+    <div style="margin-bottom: 16px;">
+      <label>Filter by status: </label>
+      <select id="statusFilter">
+        <option value="">All</option>
+        <option value="Pending">Pending</option>
+        <option value="Picked">Picked (Delivered)</option>
+        <option value="Returned">Returned</option>
+      </select>
+      <button id="refreshBookings" style="margin-left: 12px;">🔄 Refresh</button>
+    </div>
+    <table id="bookingsTable">
+      <thead><tr><th>ID</th><th>Customer</th><th>Car</th><th>Pickup</th><th>Return</th><th>Total</th><th>Status</th><th>Update</th></tr></thead>
+      <tbody><tr><td colspan="8">Loading bookings......</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyn2r4TILEtXLPkpxfTUbNSYuj8YgzafFUwUbEy_Id5KjnB11xG5vfs4n8j2GDlhNag/exec"; // <--- PASTE YOUR APPS SCRIPT URL
+
+  function showMessage(containerId, text, type) {
+    const div = document.getElementById(containerId);
+    div.style.display = "block";
+    div.className = `message ${type}`;
+    div.innerText = text;
+    setTimeout(() => div.style.display = "none", 4000);
+  }
+
+  // ---------- CARS ----------
+  async function loadCars() {
+    const tbody = document.querySelector("#carsTable tbody");
+    tbody.innerHTML = '<tr><td colspan="5">Loading......</td></tr>';
+    try {
+      const res = await fetch(`${SCRIPT_URL}?action=getCars`);
+      const cars = await res.json();
+      if (cars.error) throw new Error(cars.error);
+      if (!cars.length) {
+        tbody.innerHTML = '<tr><td colspan="5">No cars yet. Add one above.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = "";
+      cars.forEach(car => {
+        const row = tbody.insertRow();
+        row.insertCell(0).innerText = car.id;
+        row.insertCell(1).innerHTML = `<input type="text" value="${escapeHtml(car.name)}" id="name_${car.id}" style="width:160px">`;
+        row.insertCell(2).innerHTML = `<input type="number" value="${car.price}" id="price_${car.id}" style="width:90px">`;
+        row.insertCell(3).innerHTML = `<select id="avail_${car.id}">
+          <option ${car.available === "Yes" ? "selected" : ""}>Yes</option>
+          <option ${car.available !== "Yes" ? "selected" : ""}>No</option>
+        </select>`;
+        const updateBtn = document.createElement("button");
+        updateBtn.innerText = "Update";
+        updateBtn.onclick = () => updateCar(car.id);
+        const deleteBtn = document.createElement("button");
+        deleteBtn.innerText = "Delete";
+        deleteBtn.className = "delete-btn";
+        deleteBtn.onclick = () => deleteCar(car.id);
+        const cell = row.insertCell(4);
+        cell.appendChild(updateBtn);
+        cell.appendChild(document.createTextNode(" "));
+        cell.appendChild(deleteBtn);
+      });
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="5" style="color:red;">Error: ${err.message}</td></tr>`;
+    }
+  }
+
+  async function updateCar(id) {
+    const name = document.getElementById(`name_${id}`).value.trim();
+    const price = parseInt(document.getElementById(`price_${id}`).value);
+    const available = document.getElementById(`avail_${id}`).value;
+    if (!name || isNaN(price)) {
+      showMessage("carMessage", "Invalid name or price", "error");
+      return;
+    }
+    try {
+      const res = await fetch(SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "updateCar", id, name, price, available })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showMessage("carMessage", "Car updated!", "success");
+        loadCars();
+      } else {
+        showMessage("carMessage", data.error || "Update failed", "error");
+      }
+    } catch (err) {
+      showMessage("carMessage", err.message, "error");
+    }
+  }
+
+  async function deleteCar(id) {
+    if (!confirm("Are you sure you want to delete this car? This cannot be undone.")) return;
+    try {
+      const res = await fetch(SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "deleteCar", id })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showMessage("carMessage", "Car deleted!", "success");
+        loadCars();
+      } else {
+        showMessage("carMessage", data.error || "Delete failed", "error");
+      }
+    } catch (err) {
+      showMessage("carMessage", err.message, "error");
+    }
+  }
+
+  document.getElementById("addCarBtn").onclick = async () => {
+    const name = document.getElementById("carName").value.trim();
+    const price = parseInt(document.getElementById("carPrice").value);
+    const available = document.getElementById("carAvailable").value;
+    if (!name || isNaN(price)) {
+      showMessage("carMessage", "Please enter car name and price", "error");
+      return;
+    }
+    const btn = document.getElementById("addCarBtn");
+    btn.disabled = true;
+    btn.innerText = "Adding...";
+    try {
+      const res = await fetch(SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "addCar", name, price, available })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showMessage("carMessage", "Car added!", "success");
+        document.getElementById("carName").value = "";
+        document.getElementById("carPrice").value = "";
+        loadCars();
+      } else {
+        showMessage("carMessage", data.error || "Add failed", "error");
+      }
+    } catch (err) {
+      showMessage("carMessage", err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.innerText = "➕ Add Car";
+    }
+  };
+
+  // ---------- BOOKINGS ----------
+  async function loadBookings(status = "") {
+    const tbody = document.querySelector("#bookingsTable tbody");
+    tbody.innerHTML = '<tr><td colspan="8">Loading......</td></tr>';
+    try {
+      let url = `${SCRIPT_URL}?action=getBookings`;
+      if (status) url += `&status=${status}`;
+      const res = await fetch(url);
+      const bookings = await res.json();
+      if (bookings.error) throw new Error(bookings.error);
+      if (!bookings.length) {
+        tbody.innerHTML = '<tr><td colspan="8">No bookings found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = "";
+      bookings.forEach(b => {
+        const row = tbody.insertRow();
+        row.insertCell(0).innerText = b.bookingId;
+        row.insertCell(1).innerText = b.name;
+        row.insertCell(2).innerText = b.car;
+        row.insertCell(3).innerText = b.pickup;
+        row.insertCell(4).innerText = b.returnDate;
+        row.insertCell(5).innerText = "$" + b.total;
+        row.insertCell(6).innerHTML = `<span class="status-badge status-${b.status}">${b.status}</span>`;
+        const select = document.createElement("select");
+        select.innerHTML = `
+          <option ${b.status === "Pending" ? "selected" : ""}>Pending</option>
+          <option ${b.status === "Picked" ? "selected" : ""}>Picked</option>
+          <option ${b.status === "Returned" ? "selected" : ""}>Returned</option>
+        `;
+        const updateBtn = document.createElement("button");
+        updateBtn.innerText = "Update";
+        updateBtn.onclick = async () => {
+          const newStatus = select.value;
+          try {
+            const res = await fetch(SCRIPT_URL, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "updateBookingStatus", bookingId: b.bookingId, newStatus })
+            });
+            const data = await res.json();
+            showMessage("carMessage", data.message || (data.success ? "Updated" : "Error"), data.success ? "success" : "error");
+            loadBookings(document.getElementById("statusFilter").value);
+          } catch (err) {
+            showMessage("carMessage", err.message, "error");
+          }
+        };
+        const cell = row.insertCell(7);
+        cell.appendChild(select);
+        cell.appendChild(updateBtn);
+      });
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="8" style="color:red;">Error: ${err.message}</td></tr>`;
+    }
+  }
+
+  document.getElementById("refreshBookings").onclick = () => {
+    loadBookings(document.getElementById("statusFilter").value);
+  };
+  document.getElementById("statusFilter").onchange = () => {
+    loadBookings(document.getElementById("statusFilter").value);
+  };
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return str.replace(/[&<>]/g, function(m) {
+      if (m === '&') return '&amp;';
+      if (m === '<') return '&lt;';
+      if (m === '>') return '&gt;';
+      return m;
+    });
+  }
+
+  // Initial load
+  loadCars();
+  loadBookings();
+</script>
+</body>
+</html>
